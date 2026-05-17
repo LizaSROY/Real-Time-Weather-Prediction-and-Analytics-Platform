@@ -1,6 +1,7 @@
 import os
 from datetime import date, timedelta
 
+import altair as alt
 import pandas as pd
 import psycopg2
 import streamlit as st
@@ -18,7 +19,8 @@ POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5433")
 POSTGRES_DB = os.getenv("POSTGRES_DB", "weather_dw")
 POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
-REFRESH_SECONDS = int(os.getenv("DASHBOARD_REFRESH_SECONDS", "60"))
+CACHE_SECONDS = int(os.getenv("DASHBOARD_CACHE_SECONDS", "5"))
+DB_POLL_SECONDS = int(os.getenv("DASHBOARD_DB_POLL_SECONDS", "10"))
 
 
 st.markdown(
@@ -70,13 +72,33 @@ def get_connection():
     )
 
 
-@st.cache_data(ttl=REFRESH_SECONDS, show_spinner=False)
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def run_query(query: str, params=None) -> pd.DataFrame:
     with get_connection() as conn:
         return pd.read_sql_query(query, conn, params=params)
 
 
-@st.cache_data(ttl=REFRESH_SECONDS, show_spinner=False)
+def load_table_counts() -> dict[str, int]:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM bronze.weather_raw) AS bronze_rows,
+                    (SELECT COUNT(*) FROM silver.weather_current_clean) AS silver_rows,
+                    (SELECT COUNT(*) FROM gold.fact_weather_current) AS gold_rows;
+                """
+            )
+            bronze_rows, silver_rows, gold_rows = cur.fetchone()
+
+    return {
+        "bronze": bronze_rows,
+        "silver": silver_rows,
+        "gold": gold_rows,
+    }
+
+
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def load_bronze(limit: int) -> pd.DataFrame:
     return run_query(
         """
@@ -95,12 +117,12 @@ def load_bronze(limit: int) -> pd.DataFrame:
     )
 
 
-@st.cache_data(ttl=REFRESH_SECONDS, show_spinner=False)
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def load_bronze_ingestion() -> pd.DataFrame:
     return run_query(
         """
         SELECT
-            DATE_TRUNC('hour', ingested_at) AS hour_bucket,
+            ingested_at::date AS ingested_day,
             COUNT(*) AS row_count
         FROM bronze.weather_raw
         GROUP BY 1
@@ -109,7 +131,7 @@ def load_bronze_ingestion() -> pd.DataFrame:
     )
 
 
-@st.cache_data(ttl=REFRESH_SECONDS, show_spinner=False)
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def load_silver(location: str | None, start_date: date, end_date: date) -> pd.DataFrame:
     filters = [
         "last_updated::date BETWEEN %(start_date)s AND %(end_date)s",
@@ -125,20 +147,7 @@ def load_silver(location: str | None, start_date: date, end_date: date) -> pd.Da
 
     query = f"""
         SELECT
-            id,
-            location_name,
-            region,
-            country,
-            last_updated,
-            temp_c,
-            humidity,
-            wind_kph,
-            pressure_mb,
-            precip_mm,
-            cloud,
-            uv,
-            condition_text,
-            ingested_at
+            *
         FROM silver.weather_current_clean
         WHERE {' AND '.join(filters)}
         ORDER BY last_updated DESC;
@@ -147,7 +156,7 @@ def load_silver(location: str | None, start_date: date, end_date: date) -> pd.Da
     return run_query(query, params=params)
 
 
-@st.cache_data(ttl=REFRESH_SECONDS, show_spinner=False)
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def load_gold(location: str | None, start_date: date, end_date: date) -> pd.DataFrame:
     filters = [
         "f.observation_time::date BETWEEN %(start_date)s AND %(end_date)s",
@@ -164,11 +173,10 @@ def load_gold(location: str | None, start_date: date, end_date: date) -> pd.Data
     query = f"""
         SELECT
             f.weather_id,
+            f.location_id,
+            f.condition_id,
             f.observation_time,
-            l.location_name,
-            l.region,
-            l.country,
-            c.condition_text,
+            f.observation_time AS localtime_ts,
             f.temp_c,
             f.feelslike_c,
             f.humidity,
@@ -178,7 +186,20 @@ def load_gold(location: str | None, start_date: date, end_date: date) -> pd.Data
             f.cloud,
             f.uv,
             f.visibility_km,
-            f.ingested_at
+            f.batch_id,
+            f.ingested_at,
+            l.location_id AS dim_location_id,
+            l.location_name,
+            l.region,
+            l.country,
+            l.lat,
+            l.lon,
+            l.timezone_id,
+            l.created_at AS location_created_at,
+            c.condition_id AS dim_condition_id,
+            c.condition_text,
+            c.condition_code,
+            c.created_at AS condition_created_at
         FROM gold.fact_weather_current f
         JOIN gold.dim_location l
             ON f.location_id = l.location_id
@@ -191,7 +212,7 @@ def load_gold(location: str | None, start_date: date, end_date: date) -> pd.Data
     return run_query(query, params=params)
 
 
-@st.cache_data(ttl=REFRESH_SECONDS, show_spinner=False)
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def load_location_options() -> list[str]:
     options_df = run_query(
         """
@@ -204,7 +225,7 @@ def load_location_options() -> list[str]:
     return ["All"] + options_df["location_name"].tolist()
 
 
-@st.cache_data(ttl=REFRESH_SECONDS, show_spinner=False)
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def load_date_bounds() -> tuple[date, date]:
     bounds_df = run_query(
         """
@@ -219,6 +240,29 @@ def load_date_bounds() -> tuple[date, date]:
     min_date = row["min_date"] or date.today() - timedelta(days=7)
     max_date = row["max_date"] or date.today()
     return min_date, max_date
+
+
+@st.fragment(run_every=f"{DB_POLL_SECONDS}s")
+def refresh_when_database_grows():
+    try:
+        current_counts = load_table_counts()
+    except Exception:
+        return
+
+    previous_counts = st.session_state.get("previous_table_counts")
+    st.session_state.previous_table_counts = current_counts
+
+    if not previous_counts:
+        return
+
+    row_count_increased = any(
+        current_counts[layer] > previous_counts.get(layer, 0)
+        for layer in current_counts
+    )
+
+    if row_count_increased:
+        st.cache_data.clear()
+        st.rerun()
 
 
 def render_header():
@@ -251,6 +295,7 @@ def render_sidebar():
         start_date = end_date = selected_dates
 
     bronze_limit = st.sidebar.slider("Bronze table preview rows", min_value=5, max_value=100, value=20, step=5)
+
     if st.sidebar.button("Refresh now", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
@@ -258,7 +303,8 @@ def render_sidebar():
     st.sidebar.markdown("---")
     st.sidebar.write("Connection")
     st.sidebar.code(f"{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}")
-    st.sidebar.caption(f"Cached for {REFRESH_SECONDS} seconds")
+    st.sidebar.caption(f"Cache TTL: {CACHE_SECONDS} seconds")
+    st.sidebar.caption(f"Watching database growth every {DB_POLL_SECONDS} seconds")
 
     return selected_location, start_date, end_date, bronze_limit
 
@@ -267,14 +313,233 @@ def show_empty_message(layer_name: str):
     st.info(f"No rows were found for the {layer_name} layer with the current filters.")
 
 
+def readable_name(column_name: str) -> str:
+    return column_name.replace("_", " ").title()
+
+
+def datetime_columns(df: pd.DataFrame) -> list[str]:
+    return df.select_dtypes(include=["datetime64[ns]", "datetimetz"]).columns.tolist()
+
+
+def numeric_columns(df: pd.DataFrame) -> list[str]:
+    return df.select_dtypes(include="number").columns.tolist()
+
+
+def categorical_columns(df: pd.DataFrame) -> list[str]:
+    numeric = set(numeric_columns(df))
+    datetimes = set(datetime_columns(df))
+    return [column for column in df.columns if column not in numeric and column not in datetimes]
+
+
+def add_localtime_day(df: pd.DataFrame, time_column: str) -> pd.DataFrame:
+    chart_df = df.copy()
+    chart_df["localtime_day"] = pd.to_datetime(chart_df[time_column]).dt.date
+    chart_df["localtime_day_label"] = pd.to_datetime(chart_df[time_column]).dt.strftime("%d")
+    return chart_df
+
+
+def render_numeric_column_chart(df: pd.DataFrame, column: str, time_column: str | None):
+    values_df = df[[column]].dropna()
+    if values_df.empty:
+        st.info(f"{readable_name(column)} has no numeric values in the current filter.")
+        return
+
+    if time_column and time_column in df.columns:
+        chart_df = df[[time_column, column]].dropna().sort_values(time_column)
+        if chart_df.empty:
+            st.info(f"{readable_name(column)} has no values to plot over time.")
+            return
+
+        chart_df["localtime_15min"] = pd.to_datetime(chart_df[time_column]).dt.floor("15min")
+        interval_df = (
+            chart_df.groupby("localtime_15min", as_index=False)
+            .agg(value=(column, "mean"), rows=(column, "count"))
+            .sort_values("localtime_15min")
+        )
+
+        base_chart = alt.Chart(interval_df).encode(
+            x=alt.X(
+                "localtime_15min:T",
+                title="localtime_ts",
+                axis=alt.Axis(format="%d %H:%M", labelAngle=-35),
+            ),
+            y=alt.Y("value:Q", title=readable_name(column)),
+            tooltip=[
+                alt.Tooltip("localtime_15min:T", title="localtime_ts", format="%Y-%m-%d %H:%M"),
+                alt.Tooltip("value:Q", title=f"Average {readable_name(column)}"),
+                alt.Tooltip("rows:Q", title="Rows"),
+            ],
+        )
+        chart = (
+            base_chart.mark_line()
+            + base_chart.mark_circle(size=70, opacity=0.82)
+        ).interactive(bind_y=True)
+        st.altair_chart(chart.properties(height=300), use_container_width=True)
+        return
+
+    value_counts = values_df[column].value_counts().sort_index().reset_index()
+    value_counts.columns = [readable_name(column), "Rows"]
+    st.bar_chart(value_counts.set_index(readable_name(column)))
+
+
+def render_categorical_column_chart(df: pd.DataFrame, column: str, time_column: str | None):
+    if not time_column or time_column not in df.columns:
+        value_counts = (
+            df[column]
+            .fillna("Missing")
+            .astype(str)
+            .value_counts()
+            .head(15)
+            .rename_axis(readable_name(column))
+            .reset_index(name="Rows")
+        )
+
+        if value_counts.empty:
+            st.info(f"{readable_name(column)} has no values in the current filter.")
+            return
+
+        st.bar_chart(value_counts.set_index(readable_name(column)))
+        return
+
+    chart_df = df[[time_column, column]].dropna().copy()
+    if chart_df.empty:
+        st.info(f"{readable_name(column)} has no values in the current filter.")
+        return
+
+    chart_df = add_localtime_day(chart_df, time_column)
+    top_values = chart_df[column].astype(str).value_counts().head(8).index.tolist()
+    chart_df[column] = chart_df[column].astype(str).where(chart_df[column].astype(str).isin(top_values), "Other")
+    daily_counts = (
+        chart_df.groupby(["localtime_day", "localtime_day_label", column], as_index=False)
+        .size()
+        .rename(columns={"size": "Rows"})
+        .sort_values("localtime_day")
+    )
+
+    chart = (
+        alt.Chart(daily_counts)
+        .mark_bar()
+        .encode(
+            x=alt.X(
+                "localtime_day_label:O",
+                title="localtime_ts",
+                sort=alt.EncodingSortField(field="localtime_day", order="ascending"),
+            ),
+            y=alt.Y("Rows:Q", title="Rows"),
+            color=alt.Color(f"{column}:N", title=readable_name(column)),
+            tooltip=[
+                alt.Tooltip("localtime_day:T", title="localtime_ts", format="%Y-%m-%d"),
+                alt.Tooltip(f"{column}:N", title=readable_name(column)),
+                alt.Tooltip("Rows:Q", title="Rows"),
+            ],
+        )
+        .properties(height=300)
+    )
+    st.altair_chart(chart, use_container_width=True)
+
+
+def render_datetime_column_chart(df: pd.DataFrame, column: str, time_column: str | None):
+    source_time_column = time_column if time_column and time_column in df.columns else column
+    date_counts = (
+        df[source_time_column]
+        .dropna()
+        .dt.date
+        .value_counts()
+        .sort_index()
+        .rename_axis("Day")
+        .reset_index(name="Rows")
+    )
+
+    if date_counts.empty:
+        st.info(f"{readable_name(column)} has no datetime values in the current filter.")
+        return
+
+    chart = (
+        alt.Chart(date_counts)
+        .mark_bar()
+        .encode(
+            x=alt.X("Day:T", axis=alt.Axis(title="localtime_ts", format="%d", labelAngle=0)),
+            y=alt.Y("Rows:Q", title="Rows"),
+            tooltip=[
+                alt.Tooltip("Day:T", title="localtime_ts", format="%Y-%m-%d"),
+                alt.Tooltip("Rows:Q", title="Rows"),
+            ],
+        )
+        .properties(height=300)
+    )
+    st.altair_chart(chart, use_container_width=True)
+
+
+def should_exclude_chart(column: str, excluded_chart_columns: set[str]) -> bool:
+    column_name = column.lower()
+    return (
+        column_name in excluded_chart_columns
+        or column_name == "id"
+        or column_name.endswith("_id")
+        or column_name.endswith("_code")
+    )
+
+
+def render_all_column_visuals(df: pd.DataFrame, time_column: str | None, excluded_chart_columns: set[str] | None = None):
+    excluded_chart_columns = {column.lower() for column in (excluded_chart_columns or set())}
+    numeric_cols = [column for column in numeric_columns(df) if not should_exclude_chart(column, excluded_chart_columns)]
+    datetime_cols = [column for column in datetime_columns(df) if not should_exclude_chart(column, excluded_chart_columns)]
+    categorical_cols = [column for column in categorical_columns(df) if not should_exclude_chart(column, excluded_chart_columns)]
+
+    summary_cols = st.columns(4)
+    summary_cols[0].metric("Rows", f"{len(df):,}")
+    summary_cols[1].metric("Columns", f"{len(df.columns):,}")
+    summary_cols[2].metric("Numeric Columns", f"{len(numeric_cols):,}")
+    summary_cols[3].metric("Text/Date Columns", f"{len(categorical_cols) + len(datetime_cols):,}")
+
+    numeric_tab, categorical_tab, datetime_tab, table_tab = st.tabs(
+        ["Numeric Columns", "Text Columns", "Date/Time Columns", "All Rows"]
+    )
+
+    with numeric_tab:
+        if not numeric_cols:
+            st.info("No numeric columns found.")
+        else:
+            for index in range(0, len(numeric_cols), 2):
+                chart_cols = st.columns(2)
+                for chart_slot, column in enumerate(numeric_cols[index : index + 2]):
+                    with chart_cols[chart_slot]:
+                        st.subheader(readable_name(column))
+                        render_numeric_column_chart(df, column, time_column)
+
+    with categorical_tab:
+        if not categorical_cols:
+            st.info("No text columns found.")
+        else:
+            for index in range(0, len(categorical_cols), 2):
+                chart_cols = st.columns(2)
+                for chart_slot, column in enumerate(categorical_cols[index : index + 2]):
+                    with chart_cols[chart_slot]:
+                        st.subheader(readable_name(column))
+                        render_categorical_column_chart(df, column, time_column)
+
+    with datetime_tab:
+        if not datetime_cols:
+            st.info("No date/time columns found.")
+        else:
+            for index in range(0, len(datetime_cols), 2):
+                chart_cols = st.columns(2)
+                for chart_slot, column in enumerate(datetime_cols[index : index + 2]):
+                    with chart_cols[chart_slot]:
+                        st.subheader(readable_name(column))
+                        render_datetime_column_chart(df, column, time_column)
+
+    with table_tab:
+        st.dataframe(df, use_container_width=True, hide_index=True)
+
+
 def render_bronze_tab(bronze_df: pd.DataFrame, bronze_ingestion_df: pd.DataFrame):
     st.markdown('<div class="dashboard-panel">Bronze shows the raw WeatherAPI payloads as they land from Kafka before transformation.</div>', unsafe_allow_html=True)
 
-    metric_cols = st.columns(4)
+    metric_cols = st.columns(3)
     metric_cols[0].metric("Rows Previewed", f"{len(bronze_df):,}")
-    metric_cols[1].metric("Unique Kafka Keys", f"{bronze_df['kafka_key'].nunique() if not bronze_df.empty else 0:,}")
-    metric_cols[2].metric("Latest Source", bronze_df.iloc[0]["source"] if not bronze_df.empty else "-")
-    metric_cols[3].metric("Latest Ingested At", bronze_df.iloc[0]["ingested_at"].strftime("%Y-%m-%d %H:%M") if not bronze_df.empty else "-")
+    metric_cols[1].metric("Latest Source", bronze_df.iloc[0]["source"] if not bronze_df.empty else "-")
+    metric_cols[2].metric("Latest Ingested At", bronze_df.iloc[0]["ingested_at"].strftime("%Y-%m-%d %H:%M") if not bronze_df.empty else "-")
 
     left_col, right_col = st.columns([1.15, 0.85])
     with left_col:
@@ -282,7 +547,7 @@ def render_bronze_tab(bronze_df: pd.DataFrame, bronze_ingestion_df: pd.DataFrame
         if bronze_ingestion_df.empty:
             show_empty_message("bronze")
         else:
-            bronze_chart = bronze_ingestion_df.rename(columns={"hour_bucket": "Hour", "row_count": "Rows"}).set_index("Hour")
+            bronze_chart = bronze_ingestion_df.rename(columns={"ingested_day": "Day", "row_count": "Rows"}).set_index("Day")
             st.line_chart(bronze_chart)
 
     with right_col:
@@ -303,129 +568,54 @@ def render_bronze_tab(bronze_df: pd.DataFrame, bronze_ingestion_df: pd.DataFrame
 
 
 def render_silver_tab(silver_df: pd.DataFrame):
-    st.markdown('<div class="dashboard-panel">Silver contains flattened, cleaned weather records that are ready for analysis.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="dashboard-panel">Silver displays every cleaned warehouse column from silver.weather_current_clean, with automatic charts for each field.</div>', unsafe_allow_html=True)
 
     if silver_df.empty:
         show_empty_message("silver")
         return
 
-    latest_row = silver_df.iloc[0]
-    metric_cols = st.columns(4)
-    metric_cols[0].metric("Latest Temp (C)", f"{latest_row['temp_c']:.1f}")
-    metric_cols[1].metric("Humidity (%)", f"{latest_row['humidity']}")
-    metric_cols[2].metric("Wind (kph)", f"{latest_row['wind_kph']:.1f}")
-    metric_cols[3].metric("Condition", latest_row["condition_text"])
-
-    trend_cols = st.columns(2)
-    with trend_cols[0]:
-        st.subheader("Temperature Over Time")
-        temp_df = silver_df.sort_values("last_updated")[["last_updated", "temp_c"]].set_index("last_updated")
-        st.line_chart(temp_df)
-
-    with trend_cols[1]:
-        st.subheader("Humidity Over Time")
-        humidity_df = silver_df.sort_values("last_updated")[["last_updated", "humidity"]].set_index("last_updated")
-        st.line_chart(humidity_df)
-
-    analysis_cols = st.columns(2)
-    with analysis_cols[0]:
-        st.subheader("Condition Frequency")
-        condition_df = silver_df["condition_text"].value_counts().rename_axis("condition_text").reset_index(name="rows")
-        st.bar_chart(condition_df.set_index("condition_text"))
-
-    with analysis_cols[1]:
-        st.subheader("Pressure vs Wind Snapshot")
-        scatter_df = silver_df[["pressure_mb", "wind_kph", "location_name", "last_updated"]].copy()
-        st.scatter_chart(scatter_df, x="pressure_mb", y="wind_kph", color=None, size=None)
-
-    st.subheader("Cleaned Silver Records")
-    st.dataframe(
-        silver_df[
-            [
-                "location_name",
-                "country",
-                "last_updated",
-                "temp_c",
-                "humidity",
-                "wind_kph",
-                "pressure_mb",
-                "precip_mm",
-                "condition_text",
-                "ingested_at",
-            ]
-        ],
-        use_container_width=True,
-        hide_index=True,
+    excluded_silver_charts = {
+        "id",
+        "lat",
+        "lon",
+        "is_day",
+        "condition_code",
+    }
+    render_all_column_visuals(
+        silver_df,
+        time_column="localtime_ts",
+        excluded_chart_columns=excluded_silver_charts,
     )
 
 
 def render_gold_tab(gold_df: pd.DataFrame):
-    st.markdown('<div class="dashboard-panel">Gold models the warehouse for reporting with dimensions and fact tables in a star schema.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="dashboard-panel">Gold displays every reporting column from the fact table and joined dimensions, with automatic charts for each field.</div>', unsafe_allow_html=True)
 
     if gold_df.empty:
         show_empty_message("gold")
         return
 
-    latest_row = gold_df.iloc[0]
-    metric_cols = st.columns(5)
-    metric_cols[0].metric("Fact Rows", f"{len(gold_df):,}")
-    metric_cols[1].metric("Locations", f"{gold_df['location_name'].nunique():,}")
-    metric_cols[2].metric("Latest Feels Like (C)", f"{latest_row['feelslike_c']:.1f}")
-    metric_cols[3].metric("Latest Visibility (km)", f"{latest_row['visibility_km']:.1f}")
-    metric_cols[4].metric("Latest UV", f"{latest_row['uv']:.1f}")
-
-    chart_cols = st.columns(2)
-    with chart_cols[0]:
-        st.subheader("Fact Temperature Trend")
-        trend_df = gold_df.sort_values("observation_time")[["observation_time", "temp_c"]].set_index("observation_time")
-        st.line_chart(trend_df)
-
-    with chart_cols[1]:
-        st.subheader("Condition Distribution")
-        gold_condition_df = gold_df["condition_text"].fillna("Unknown").value_counts().rename_axis("condition_text").reset_index(name="rows")
-        st.bar_chart(gold_condition_df.set_index("condition_text"))
-
-    detail_cols = st.columns(2)
-    with detail_cols[0]:
-        st.subheader("Rain and Cloud Pattern")
-        rain_df = gold_df.sort_values("observation_time")[["observation_time", "precip_mm", "cloud"]].set_index("observation_time")
-        st.line_chart(rain_df)
-
-    with detail_cols[1]:
-        st.subheader("Location Snapshot")
-        location_snapshot = (
-            gold_df.groupby(["location_name", "country"], as_index=False)
-            .agg(avg_temp_c=("temp_c", "mean"), avg_humidity=("humidity", "mean"), avg_wind_kph=("wind_kph", "mean"))
-            .sort_values("avg_temp_c", ascending=False)
-        )
-        st.dataframe(location_snapshot, use_container_width=True, hide_index=True)
-
-    st.subheader("Star Schema Fact View")
-    st.dataframe(
-        gold_df[
-            [
-                "observation_time",
-                "location_name",
-                "country",
-                "condition_text",
-                "temp_c",
-                "feelslike_c",
-                "humidity",
-                "wind_kph",
-                "pressure_mb",
-                "precip_mm",
-                "cloud",
-                "uv",
-                "visibility_km",
-            ]
-        ],
-        use_container_width=True,
-        hide_index=True,
+    excluded_gold_charts = {
+        "weather_id",
+        "location_id",
+        "condition_id",
+        "batch_id",
+        "dim_location_id",
+        "dim_condition_id",
+        "condition_code",
+        "lat",
+        "lon",
+    }
+    render_all_column_visuals(
+        gold_df,
+        time_column="localtime_ts",
+        excluded_chart_columns=excluded_gold_charts,
     )
 
 
 def main():
     render_header()
+    refresh_when_database_grows()
     selected_location, start_date, end_date, bronze_limit = render_sidebar()
 
     try:

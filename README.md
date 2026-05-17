@@ -79,6 +79,7 @@ The services are:
 | `spark_streaming` | Reads Kafka and loads PostgreSQL warehouse |
 | `postgres_dw` | Data warehouse database |
 | `pgadmin` | Browser UI for PostgreSQL |
+| `dashboard` | Streamlit dashboard for Bronze, Silver, and Gold visualization |
 
 ---
 
@@ -119,6 +120,33 @@ Then click **Save**.
 
 Important: inside Docker, pgAdmin connects to PostgreSQL using host `postgres_dw` and port `5432`.
 From your own computer terminal, use `localhost` and port `5433`.
+
+## 4b. Open the Streamlit dashboard
+
+Go to:
+
+```text
+http://localhost:8501
+```
+
+The dashboard includes:
+
+- Bronze layer: raw Kafka/WeatherAPI ingestion preview
+- Silver layer: cleaned weather trends and quality-friendly analytics
+- Gold layer: star schema facts and reporting views
+
+If you want to run the dashboard outside Docker instead:
+
+```powershell
+pip install -r dashboard\requirements.txt
+streamlit run dashboard\app.py
+```
+
+When running outside Docker from your host machine, the app defaults to:
+
+```text
+localhost:5433 / weather_dw / postgres / postgres
+```
 
 ---
 
