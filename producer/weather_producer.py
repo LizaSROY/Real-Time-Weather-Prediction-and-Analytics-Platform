@@ -7,7 +7,7 @@ import requests
 from kafka import KafkaProducer
 from kafka.admin import KafkaAdminClient, NewTopic
 from kafka.errors import TopicAlreadyExistsError, NoBrokersAvailable
-
+# python prepare_training_data.py
 
 API_KEY = os.getenv("WEATHER_API_KEY")
 CITY = os.getenv("WEATHER_CITY", "London")

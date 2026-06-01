@@ -28,7 +28,7 @@ BATCH_CITIES = [
 
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres_dw")
 POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5432")
-POSTGRES_DB = os.getenv("POSTGRES_DB", "weather_dw")
+POSTGRES_DB = os.getenv("POSTGRES_DB", "postgres_aws")
 POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
 
@@ -219,6 +219,7 @@ def upsert_gold(silver_df: DataFrame, batch_id: int) -> None:
                     )
                     condition_id = cur.fetchone()[0]
 
+
                     cur.execute(
                         """
                         INSERT INTO gold.fact_weather_current (
@@ -294,6 +295,7 @@ def main() -> None:
     write_jdbc(bronze_df, "bronze.weather_raw")
 
     parsed_df = raw_df.withColumn("json", from_json(col("raw_json"), weather_schema))
+
 
     silver_df = parsed_df.select(
         col("json.location.name").alias("location_name"),

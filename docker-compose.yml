@@ -41,15 +41,14 @@ services:
       # Host port 5433 avoids conflict if your computer already has PostgreSQL on 5432.
       - "5433:5432"
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-weather_dw}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres_aws}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql
-      - ./postgres/seed_data.sql:/docker-entrypoint-initdb.d/02_seed_data.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-weather_dw}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-postgres_aws}"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -67,26 +66,6 @@ services:
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
     volumes:
       - pgadmin_data:/var/lib/pgadmin
-    networks:
-      - weather_net
-
-  dashboard:
-    build:
-      context: ./dashboard
-    depends_on:
-      postgres_dw:
-        condition: service_healthy
-    ports:
-      - "8501:8501"
-    environment:
-      POSTGRES_HOST: postgres_dw
-      POSTGRES_PORT: 5432
-      POSTGRES_DB: ${POSTGRES_DB:-weather_dw}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      DASHBOARD_CACHE_SECONDS: 5
-      DASHBOARD_DB_POLL_SECONDS: 10
-    restart: unless-stopped
     networks:
       - weather_net
 
@@ -119,9 +98,9 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       KAFKA_TOPIC: weather_raw
-      POSTGRES_HOST: postgres_dw
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres_dw}
       POSTGRES_PORT: 5432
-      POSTGRES_DB: ${POSTGRES_DB:-weather_dw}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres_aws}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       CHECKPOINT_LOCATION: /tmp/checkpoints/weather_streaming
@@ -135,6 +114,26 @@ services:
       - --packages
       - org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1,org.postgresql:postgresql:42.7.3
       - /opt/spark_jobs/weather_streaming_job.py
+    restart: unless-stopped
+    networks:
+      - weather_net
+
+  ml_retrainer:
+    build:
+      context: ./ml
+    depends_on:
+      postgres_dw:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres_dw}
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-postgres_aws}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    # Automatically refresh training data and retrain model every 15 minutes
+    command: python schedule_data_refresh.py
+    volumes:
+      - ./ml:/app
     restart: unless-stopped
     networks:
       - weather_net

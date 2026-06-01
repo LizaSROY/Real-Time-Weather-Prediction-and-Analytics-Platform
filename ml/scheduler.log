@@ -1,0 +1,74 @@
+2026-05-18 22:43:39,900 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:39,900 - __main__ - INFO - Scheduler started at 2026-05-18 22:43:39.900276
+2026-05-18 22:43:39,901 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:39,901 - __main__ - INFO - Running initial combined cycle...
+2026-05-18 22:43:39,901 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:39,901 - __main__ - INFO - Starting scheduled retrain cycle at 2026-05-18 22:43:39.901276
+2026-05-18 22:43:39,901 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:39,902 - __main__ - INFO - Step 1: Running full data refresh (prepare_training_data.py)...
+2026-05-18 22:43:44,390 - __main__ - INFO - Step 2: Running incremental retrain (live_retrain.py)...
+2026-05-18 22:43:55,297 - __main__ - INFO - Step 3: Ensuring model is retrained...
+2026-05-18 22:43:55,729 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:55,731 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:55,745 - apscheduler.scheduler - INFO - Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-05-18 22:43:55,746 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:55,746 - __main__ - INFO - Recurring job scheduled: combined_retrain every 15 minutes
+2026-05-18 22:43:55,746 - __main__ - INFO - ================================================================================
+2026-05-18 22:43:55,747 - apscheduler.scheduler - INFO - Added job "Combined Retrain Job (Full Refresh + Incremental)" to job store "default"
+2026-05-18 22:43:55,748 - apscheduler.scheduler - INFO - Scheduler started
+2026-05-18 23:17:31,925 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:31,925 - __main__ - INFO - Scheduler started at 2026-05-18 23:17:31.925998
+2026-05-18 23:17:31,925 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:31,925 - __main__ - INFO - Running initial combined cycle...
+2026-05-18 23:17:31,925 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:31,926 - __main__ - INFO - Starting scheduled retrain cycle at 2026-05-18 23:17:31.926998
+2026-05-18 23:17:31,926 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:31,926 - __main__ - INFO - Step 1: Running full data refresh (prepare_training_data.py)...
+2026-05-18 23:17:35,856 - __main__ - INFO - Step 2: Running incremental retrain (live_retrain.py)...
+2026-05-18 23:17:45,806 - __main__ - INFO - Step 3: Ensuring model is retrained...
+2026-05-18 23:17:47,239 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:47,240 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:47,245 - apscheduler.scheduler - INFO - Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-05-18 23:17:47,246 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:47,246 - __main__ - INFO - Recurring job scheduled: combined_retrain every 15 minutes
+2026-05-18 23:17:47,246 - __main__ - INFO - ================================================================================
+2026-05-18 23:17:47,247 - apscheduler.scheduler - INFO - Added job "Combined Retrain Job (Full Refresh + Incremental)" to job store "default"
+2026-05-18 23:17:47,247 - apscheduler.scheduler - INFO - Scheduler started
+2026-05-18 23:32:47,261 - __main__ - INFO - Scheduler stopped by user
+2026-05-18 23:32:47,261 - apscheduler.scheduler - INFO - Scheduler has been shut down
+2026-05-18 16:51:47,974 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:47,975 - __main__ - INFO - Scheduler started at 2026-05-18 16:51:47.975528
+2026-05-18 16:51:47,975 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:47,976 - __main__ - INFO - Running initial combined cycle...
+2026-05-18 16:51:47,976 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:47,976 - __main__ - INFO - Starting scheduled retrain cycle at 2026-05-18 16:51:47.976916
+2026-05-18 16:51:47,977 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:47,977 - __main__ - INFO - Step 1: Running full data refresh (prepare_training_data.py)...
+2026-05-18 16:51:51,438 - __main__ - INFO - ✓ Full data refresh completed successfully
+2026-05-18 16:51:51,438 - __main__ - INFO - Step 2: Running incremental retrain (live_retrain.py)...
+2026-05-18 16:51:55,492 - __main__ - INFO - ✓ Incremental retrain completed successfully
+2026-05-18 16:51:55,492 - __main__ - INFO - Step 3: Ensuring model is retrained...
+2026-05-18 16:51:55,920 - __main__ - INFO - ✓ Model retrain completed successfully
+2026-05-18 16:51:55,921 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:55,921 - __main__ - INFO - ✓ Full cycle completed successfully at 2026-05-18 16:51:55.921546
+2026-05-18 16:51:55,921 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:55,923 - apscheduler.scheduler - INFO - Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-05-18 16:51:55,924 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:55,924 - __main__ - INFO - Recurring job scheduled: combined_retrain every 15 minutes
+2026-05-18 16:51:55,924 - __main__ - INFO - ================================================================================
+2026-05-18 16:51:55,926 - apscheduler.scheduler - INFO - Added job "Combined Retrain Job (Full Refresh + Incremental)" to job store "default"
+2026-05-18 16:51:55,926 - apscheduler.scheduler - INFO - Scheduler started
+2026-05-18 17:06:55,924 - apscheduler.executors.default - INFO - Running job "Combined Retrain Job (Full Refresh + Incremental) (trigger: interval[0:15:00], next run at: 2026-05-18 17:06:55 UTC)" (scheduled at 2026-05-18 17:06:55.923802+00:00)
+2026-05-18 17:06:55,925 - __main__ - INFO - ================================================================================
+2026-05-18 17:06:55,925 - __main__ - INFO - Starting scheduled retrain cycle at 2026-05-18 17:06:55.925463
+2026-05-18 17:06:55,925 - __main__ - INFO - ================================================================================
+2026-05-18 17:06:55,926 - __main__ - INFO - Step 1: Running full data refresh (prepare_training_data.py)...
+2026-05-18 17:06:58,620 - __main__ - INFO - ✓ Full data refresh completed successfully
+2026-05-18 17:06:58,621 - __main__ - INFO - Step 2: Running incremental retrain (live_retrain.py)...
+2026-05-18 17:07:01,253 - __main__ - INFO - ✓ Incremental retrain completed successfully
+2026-05-18 17:07:01,253 - __main__ - INFO - Step 3: Ensuring model is retrained...
+2026-05-18 17:07:01,662 - __main__ - INFO - ✓ Model retrain completed successfully
+2026-05-18 17:07:01,663 - __main__ - INFO - ================================================================================
+2026-05-18 17:07:01,663 - __main__ - INFO - ✓ Full cycle completed successfully at 2026-05-18 17:07:01.663877
+2026-05-18 17:07:01,664 - __main__ - INFO - ================================================================================
+2026-05-18 17:07:01,664 - apscheduler.executors.default - INFO - Job "Combined Retrain Job (Full Refresh + Incremental) (trigger: interval[0:15:00], next run at: 2026-05-18 17:21:55 UTC)" executed successfully

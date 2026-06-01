@@ -1,7 +1,10 @@
+import json
 import os
 from datetime import date, timedelta
 
 import altair as alt
+import joblib
+import numpy as np
 import pandas as pd
 import psycopg2
 import streamlit as st
@@ -14,13 +17,17 @@ st.set_page_config(
 )
 
 
-POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
-POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5433")
-POSTGRES_DB = os.getenv("POSTGRES_DB", "weather_dw")
+POSTGRES_HOST = os.getenv("POSTGRES_HOST", "13.54.57.93")
+POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5432")
+POSTGRES_DB = os.getenv("POSTGRES_DB", "postgres")
 POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres")
-POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "123")
 CACHE_SECONDS = int(os.getenv("DASHBOARD_CACHE_SECONDS", "5"))
-DB_POLL_SECONDS = int(os.getenv("DASHBOARD_DB_POLL_SECONDS", "10"))
+DB_POLL_SECONDS = int(os.getenv("DASHBOARD_DB_POLL_SECONDS", "900"))
+ML_MODEL_DIR = os.getenv(
+    "MODEL_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ml", "model"),
+)
 
 
 st.markdown(
@@ -40,7 +47,7 @@ st.markdown(
     .dashboard-title {
         font-size: 2.5rem;
         font-weight: 800;
-        color: #102542;
+        color: #1a7a3c;
         margin-bottom: 0.3rem;
     }
     .dashboard-subtitle {
@@ -60,6 +67,23 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+
+@st.cache_data(ttl=900, show_spinner=False)  # Reload model every 15 minutes
+def load_model_artifacts():
+    model_path = os.path.join(ML_MODEL_DIR, "weather_condition_model.pkl")
+    encoder_path = os.path.join(ML_MODEL_DIR, "label_encoder.pkl")
+    features_path = os.path.join(ML_MODEL_DIR, "feature_names.json")
+
+    if not all(os.path.exists(p) for p in [model_path, encoder_path, features_path]):
+        return None, None, None
+
+    model = joblib.load(model_path)
+    encoder = joblib.load(encoder_path)
+    with open(features_path) as f:
+        feature_names = json.load(f)
+
+    return model, encoder, feature_names
 
 
 def get_connection():
@@ -99,7 +123,7 @@ def load_table_counts() -> dict[str, int]:
 
 
 @st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
-def load_bronze(limit: int) -> pd.DataFrame:
+def load_bronze() -> pd.DataFrame:
     return run_query(
         """
         SELECT
@@ -110,10 +134,8 @@ def load_bronze(limit: int) -> pd.DataFrame:
             ingested_at,
             raw_json
         FROM bronze.weather_raw
-        ORDER BY ingested_at DESC
-        LIMIT %s;
+        ORDER BY ingested_at DESC;
         """,
-        params=(limit,),
     )
 
 
@@ -261,52 +283,22 @@ def refresh_when_database_grows():
     )
 
     if row_count_increased:
-        st.cache_data.clear()
+        st.cache_data.clear()  # Clears all cache_data including model artifacts
         st.rerun()
 
 
 def render_header():
     st.markdown('<div class="dashboard-kicker">Streaming Weather Analytics</div>', unsafe_allow_html=True)
-    st.markdown('<div class="dashboard-title">Bronze, Silver, Gold Monitoring</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="dashboard-subtitle">Explore raw ingestion, cleaned weather records, and star-schema facts from your PostgreSQL data warehouse.</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown('<div class="dashboard-title">London Weather</div>', unsafe_allow_html=True)
 
 
 def render_sidebar():
-    st.sidebar.header("Dashboard Controls")
-    st.sidebar.caption("Use the warehouse-backed filters below to focus the charts.")
-
     min_date, max_date = load_date_bounds()
     locations = load_location_options()
 
-    selected_location = st.sidebar.selectbox("Location", locations, index=0)
-    selected_dates = st.sidebar.date_input(
-        "Observation date range",
-        value=(min_date, max_date),
-        min_value=min_date,
-        max_value=max_date,
-    )
-
-    if isinstance(selected_dates, (tuple, list)) and len(selected_dates) == 2:
-        start_date, end_date = selected_dates
-    else:
-        start_date = end_date = selected_dates
-
-    bronze_limit = st.sidebar.slider("Bronze table preview rows", min_value=5, max_value=100, value=20, step=5)
-
-    if st.sidebar.button("Refresh now", use_container_width=True):
-        st.cache_data.clear()
-        st.rerun()
-
-    st.sidebar.markdown("---")
-    st.sidebar.write("Connection")
-    st.sidebar.code(f"{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}")
-    st.sidebar.caption(f"Cache TTL: {CACHE_SECONDS} seconds")
-    st.sidebar.caption(f"Watching database growth every {DB_POLL_SECONDS} seconds")
-
-    return selected_location, start_date, end_date, bronze_limit
+    # No sidebar controls: use London by default, otherwise fall back to All/first location.
+    selected_location = "London" if "London" in locations else ("All" if "All" in locations else locations[0])
+    return selected_location, min_date, max_date
 
 
 def show_empty_message(layer_name: str):
@@ -374,7 +366,7 @@ def render_numeric_column_chart(df: pd.DataFrame, column: str, time_column: str 
             base_chart.mark_line()
             + base_chart.mark_circle(size=70, opacity=0.82)
         ).interactive(bind_y=True)
-        st.altair_chart(chart.properties(height=300), use_container_width=True)
+        st.altair_chart(chart.properties(height=300), width="stretch")
         return
 
     value_counts = values_df[column].value_counts().sort_index().reset_index()
@@ -435,7 +427,7 @@ def render_categorical_column_chart(df: pd.DataFrame, column: str, time_column: 
         )
         .properties(height=300)
     )
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 
 def render_datetime_column_chart(df: pd.DataFrame, column: str, time_column: str | None):
@@ -467,7 +459,7 @@ def render_datetime_column_chart(df: pd.DataFrame, column: str, time_column: str
         )
         .properties(height=300)
     )
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 
 def should_exclude_chart(column: str, excluded_chart_columns: set[str]) -> bool:
@@ -492,9 +484,7 @@ def render_all_column_visuals(df: pd.DataFrame, time_column: str | None, exclude
     summary_cols[2].metric("Numeric Columns", f"{len(numeric_cols):,}")
     summary_cols[3].metric("Text/Date Columns", f"{len(categorical_cols) + len(datetime_cols):,}")
 
-    numeric_tab, categorical_tab, datetime_tab, table_tab = st.tabs(
-        ["Numeric Columns", "Text Columns", "Date/Time Columns", "All Rows"]
-    )
+    (numeric_tab,) = st.tabs(["Numeric Columns"])
 
     with numeric_tab:
         if not numeric_cols:
@@ -507,50 +497,139 @@ def render_all_column_visuals(df: pd.DataFrame, time_column: str | None, exclude
                         st.subheader(readable_name(column))
                         render_numeric_column_chart(df, column, time_column)
 
-    with categorical_tab:
-        if not categorical_cols:
-            st.info("No text columns found.")
-        else:
-            for index in range(0, len(categorical_cols), 2):
-                chart_cols = st.columns(2)
-                for chart_slot, column in enumerate(categorical_cols[index : index + 2]):
-                    with chart_cols[chart_slot]:
-                        st.subheader(readable_name(column))
-                        render_categorical_column_chart(df, column, time_column)
+        st.subheader("All Rows")
+        st.dataframe(df, width="stretch", hide_index=True)
 
-    with datetime_tab:
-        if not datetime_cols:
-            st.info("No date/time columns found.")
-        else:
-            for index in range(0, len(datetime_cols), 2):
-                chart_cols = st.columns(2)
-                for chart_slot, column in enumerate(datetime_cols[index : index + 2]):
-                    with chart_cols[chart_slot]:
-                        st.subheader(readable_name(column))
-                        render_datetime_column_chart(df, column, time_column)
 
-    with table_tab:
-        st.dataframe(df, use_container_width=True, hide_index=True)
+_FEATURE_CONFIG: dict[str, tuple] = {
+    "temp_c":        ("Temperature (°C)",    -20.0, 50.0,  22.0, 0.5),
+    "feelslike_c":   ("Feels Like (°C)",     -20.0, 55.0,  22.0, 0.5),
+    "humidity":      ("Humidity (%)",           0,  100,    65,   1),
+    "wind_kph":      ("Wind Speed (km/h)",      0.0, 150.0, 15.0, 0.5),
+    "wind_degree":   ("Wind Direction (°)",     0,  360,   180,   1),
+    "pressure_mb":   ("Pressure (mb)",        900, 1050,  1013,   1),
+    "precip_mm":     ("Precipitation (mm)",    0.0,  80.0,  0.0,  0.1),
+    "cloud":         ("Cloud Cover (%)",        0,  100,    40,   1),
+    "uv":            ("UV Index",              0.0,  12.0,  3.0,  0.1),
+    "visibility_km": ("Visibility (km)",        0.0,  50.0, 10.0, 0.1),
+    "dewpoint_c":    ("Dew Point (°C)",       -30.0, 35.0,  12.0, 0.5),
+    "windchill_c":   ("Wind Chill (°C)",      -30.0, 50.0,  20.0, 0.5),
+    "heatindex_c":   ("Heat Index (°C)",      -30.0, 70.0,  25.0, 0.5),
+    "gust_kph":      ("Wind Gust (km/h)",      0.0, 200.0, 20.0, 0.5),
+}
 
+
+def render_prediction_tab():
+    model, encoder, feature_names = load_model_artifacts()
+
+    if model is None:
+        st.warning("No trained model found. Run the following commands once to train it:")
+        st.code(
+            "cd ml\n"
+            "pip install -r requirements.txt\n"
+            "python prepare_training_data.py\n"
+            "python train_model.py",
+            language="bash",
+        )
+        return
+
+    # ── Manual prediction ──────────────────────────────────────────────────────
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stNumberInput"] label {
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: #46627f;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        div[data-testid="stNumberInput"] input {
+            border-radius: 8px;
+        }
+        .predict-section-header {
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: #1565c0;
+            margin-bottom: 0.1rem;
+        }
+        .predict-section-sub {
+            color: #6b8a9e;
+            font-size: 0.88rem;
+            margin-bottom: 1.2rem;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown('<div class="predict-section-header">Predict from Custom Input</div>', unsafe_allow_html=True)
+    st.markdown('<div class="predict-section-sub">Enter meteorological values below and click <strong>Predict Condition</strong>.</div>', unsafe_allow_html=True)
+
+    with st.form("manual_prediction_form", border=True):
+        is_day_val = 1 if st.toggle("Daytime", value=True, help="Toggle on if the reading is during daytime.") else 0
+        input_values: dict[str, float] = {"is_day": float(is_day_val)}
+
+        numeric_features = [f for f in feature_names if f != "is_day" and f in _FEATURE_CONFIG]
+
+        cols = st.columns(3)
+        for i, feat in enumerate(numeric_features):
+            label, min_val, max_val, default, step = _FEATURE_CONFIG[feat]
+            with cols[i % 3]:
+                input_values[feat] = float(
+                    st.number_input(
+                        label,
+                        min_value=float(min_val),
+                        max_value=float(max_val),
+                        value=float(default),
+                        step=float(step),
+                        format="%.2f" if isinstance(step, float) and step < 1 else "%.1f",
+                        key=f"pred_{feat}",
+                        help=f"Range: {min_val} - {max_val}",
+                    )
+                )
+
+        st.write("")
+        predict_clicked = st.form_submit_button(
+            "Predict Condition",
+            type="primary",
+            width="stretch",
+        )
+
+    X_input = pd.DataFrame(
+        [[input_values.get(f, 0.0) for f in feature_names]],
+        columns=feature_names,
+    )
+
+    if predict_clicked:
+        proba = model.predict_proba(X_input)[0]
+        top_indices = proba.argsort()[::-1][:5]
+
+        predicted_label = encoder.classes_[top_indices[0]]
+        predicted_prob = proba[top_indices[0]]
+
+        result_cols = st.columns([2, 1])
+        with result_cols[0]:
+            st.markdown("#### Predicted Condition")
+            st.markdown(f"## {predicted_label}")
+        with result_cols[1]:
+            st.metric("Confidence", f"{predicted_prob * 100:.1f}%")
+
+        st.markdown("**Top predictions**")
+        for idx in top_indices:
+            if proba[idx] > 0.01:
+                st.progress(
+                    float(proba[idx]),
+                    text=f"{encoder.classes_[idx]} — {proba[idx] * 100:.1f}%",
+                )
 
 def render_bronze_tab(bronze_df: pd.DataFrame, bronze_ingestion_df: pd.DataFrame):
-    st.markdown('<div class="dashboard-panel">Bronze shows the raw WeatherAPI payloads as they land from Kafka before transformation.</div>', unsafe_allow_html=True)
-
     metric_cols = st.columns(3)
     metric_cols[0].metric("Rows Previewed", f"{len(bronze_df):,}")
-    metric_cols[1].metric("Latest Source", bronze_df.iloc[0]["source"] if not bronze_df.empty else "-")
+    metric_cols[1].metric("Data Source", bronze_df.iloc[0]["source"] if not bronze_df.empty else "-")
     metric_cols[2].metric("Latest Ingested At", bronze_df.iloc[0]["ingested_at"].strftime("%Y-%m-%d %H:%M") if not bronze_df.empty else "-")
 
-    left_col, right_col = st.columns([1.15, 0.85])
-    with left_col:
-        st.subheader("Raw Ingestion Trend")
-        if bronze_ingestion_df.empty:
-            show_empty_message("bronze")
-        else:
-            bronze_chart = bronze_ingestion_df.rename(columns={"ingested_day": "Day", "row_count": "Rows"}).set_index("Day")
-            st.line_chart(bronze_chart)
-
-    with right_col:
+    with st.container():
         st.subheader("Source Breakdown")
         if bronze_df.empty:
             show_empty_message("bronze")
@@ -564,12 +643,10 @@ def render_bronze_tab(bronze_df: pd.DataFrame, bronze_ingestion_df: pd.DataFrame
     else:
         preview_df = bronze_df.copy()
         preview_df["raw_json"] = preview_df["raw_json"].fillna("").str.slice(0, 180) + "..."
-        st.dataframe(preview_df, use_container_width=True, hide_index=True)
+        st.dataframe(preview_df, width="stretch", hide_index=True)
 
 
 def render_silver_tab(silver_df: pd.DataFrame):
-    st.markdown('<div class="dashboard-panel">Silver displays every cleaned warehouse column from silver.weather_current_clean, with automatic charts for each field.</div>', unsafe_allow_html=True)
-
     if silver_df.empty:
         show_empty_message("silver")
         return
@@ -589,8 +666,6 @@ def render_silver_tab(silver_df: pd.DataFrame):
 
 
 def render_gold_tab(gold_df: pd.DataFrame):
-    st.markdown('<div class="dashboard-panel">Gold displays every reporting column from the fact table and joined dimensions, with automatic charts for each field.</div>', unsafe_allow_html=True)
-
     if gold_df.empty:
         show_empty_message("gold")
         return
@@ -613,13 +688,50 @@ def render_gold_tab(gold_df: pd.DataFrame):
     )
 
 
+def render_ml_tab():
+    report_path = os.path.join(ML_MODEL_DIR, "classification_report.txt")
+    metrics_path = os.path.join(ML_MODEL_DIR, "metrics.json")
+
+    if not os.path.exists(report_path):
+        st.info("No trained model report found. Run the training script to generate a report.")
+        return
+
+    try:
+        with open(report_path, "r", encoding="utf-8") as f:
+            report_text = f.read()
+    except Exception as exc:
+        st.error(f"Could not read classification report: {exc}")
+        return
+
+    st.subheader("Model Classification Report")
+    st.code(report_text, language="text")
+
+    if os.path.exists(metrics_path):
+        try:
+            with open(metrics_path, "r", encoding="utf-8") as f:
+                metrics = json.load(f)
+        except Exception:
+            metrics = None
+
+        if metrics:
+            cols = st.columns(4)
+            acc = metrics.get("accuracy")
+            ncls = metrics.get("n_classes")
+            ntest = metrics.get("n_test")
+            trained_at = metrics.get("trained_at")
+            cols[0].metric("Accuracy", f"{acc * 100:.1f}%" if acc is not None else "-")
+            cols[1].metric("Classes", f"{ncls:,}" if ncls is not None else "-")
+            cols[2].metric("Test Rows", f"{ntest:,}" if ntest is not None else "-")
+            cols[3].markdown(f"**Trained At**\n{trained_at or '-'}")
+
+
 def main():
     render_header()
     refresh_when_database_grows()
-    selected_location, start_date, end_date, bronze_limit = render_sidebar()
+    selected_location, start_date, end_date = render_sidebar()
 
     try:
-        bronze_df = load_bronze(bronze_limit)
+        bronze_df = load_bronze()
         bronze_ingestion_df = load_bronze_ingestion()
         silver_df = load_silver(selected_location, start_date, end_date)
         gold_df = load_gold(selected_location, start_date, end_date)
@@ -628,12 +740,9 @@ def main():
         st.exception(exc)
         st.stop()
 
-    overview_cols = st.columns(3)
-    overview_cols[0].metric("Bronze Rows Shown", f"{len(bronze_df):,}")
-    overview_cols[1].metric("Silver Rows In Filter", f"{len(silver_df):,}")
-    overview_cols[2].metric("Gold Rows In Filter", f"{len(gold_df):,}")
-
-    bronze_tab, silver_tab, gold_tab = st.tabs(["Bronze Layer", "Silver Layer", "Gold Layer"])
+    bronze_tab, silver_tab, gold_tab, ml_tab, prediction_tab = st.tabs(
+        ["Bronze Layer", "Silver Layer", "Gold Layer", "Machine Learning", "Prediction"]
+    )
 
     with bronze_tab:
         render_bronze_tab(bronze_df, bronze_ingestion_df)
@@ -643,6 +752,12 @@ def main():
 
     with gold_tab:
         render_gold_tab(gold_df)
+
+    with ml_tab:
+        render_ml_tab()
+
+    with prediction_tab:
+        render_prediction_tab()
 
 
 if __name__ == "__main__":

@@ -2,3 +2,5 @@ streamlit==1.45.1
 pandas==2.2.3
 psycopg2-binary==2.9.10
 altair==5.5.0
+scikit-learn==1.6.1
+joblib==1.4.2

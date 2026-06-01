@@ -1,0 +1,12 @@
+                    precision    recall  f1-score   support
+
+        Light rain       0.00      0.00      0.00         1
+     Moderate rain       1.00      1.00      1.00         3
+          Overcast       1.00      0.50      0.67         2
+     Partly Cloudy       1.00      1.00      1.00         1
+     Partly cloudy       0.80      1.00      0.89         8
+Patchy rain nearby       1.00      1.00      1.00         1
+
+          accuracy                           0.88        16
+         macro avg       0.80      0.75      0.76        16
+      weighted avg       0.84      0.88      0.84        16

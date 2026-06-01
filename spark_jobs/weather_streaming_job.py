@@ -19,7 +19,7 @@ KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "weather_raw")
 
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres_dw")
 POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5432")
-POSTGRES_DB = os.getenv("POSTGRES_DB", "weather_dw")
+POSTGRES_DB = os.getenv("POSTGRES_DB", "postgres_aws")
 POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
 
@@ -195,6 +195,7 @@ def upsert_gold(silver_df: DataFrame, batch_id: int) -> None:
                     )
                     condition_id = cur.fetchone()[0]
 
+
                     cur.execute(
                         """
                         INSERT INTO gold.fact_weather_current (
@@ -261,6 +262,7 @@ def process_microbatch(batch_df: DataFrame, batch_id: int) -> None:
         current_timestamp().alias("ingested_at"),
     )
     write_jdbc(bronze_df, "bronze.weather_raw")
+
 
     silver_df = (
         batch_df.select(
